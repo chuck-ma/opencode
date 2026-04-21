@@ -18,9 +18,10 @@ description: OpenCode 单进程及多进程内存占用归因基线数据。当�
 
 | 因素 | 贡献量 | 占比（单进程） | 确信度 |
 |------|--------|---------------|--------|
-| 二进制/runtime 基线 | 324 MB | 65% | 高 |
-| 项目体量 | +18 MB | 4% | 高 |
-| session 历史累积 | +157 MB | 31% | 高 |
+| 二进制/runtime 基线 | 324 MB | — | 高 |
+| **SQLite mmap（8GB 主 DB）** | **134-260 MB** | — | **高** |
+| session 历史累积 | +157 MB | — | 高 |
+| 项目体量 | +18 MB | — | 高 |
 | 多进程重复装载（4 进程 vs 1 进程） | +1750 MB | — | 中 |
 
 ## 关键数据点
@@ -36,21 +37,40 @@ description: OpenCode 单进程及多进程内存占用归因基线数据。当�
 ### 内存结构拆分（单进程）
 
 - `__TEXT`（代码段）：~422 MB 虚拟 / ~235 MB 驻留，dirty=0，多进程共享同一份物理内存
+- `IOAccelerator`（SQLite mmap）：每进程 134-260 MB dirty，随 DB 大小增长
 - `MALLOC`（Go/native 堆）：DefaultMallocZone ALLOCATED 仅 20-23 MB，不是大头
 - WebKit malloc：主要膨胀来源，reclaimable 部分高（4 进程合计 ~1.2 GB 可回收但未回收）
 
+### SQLite DB 大小（关键发现）
+
+- 主 DB：`~/.local/share/opencode/opencode.db` = **8.5 GB**
+- role DB：stock-analyst 136MB、linghu 198MB
+- 4 个 heartbeat 进程都打开同一个 8.5GB 主 DB
+- Bun 的 SQLite 默认 mmap 整个 DB，导致 IOAccelerator 区域膨胀
+
 ## 可控优化方向
 
-1. **heartbeat 角色定期重启** — 避免长 session 无限膨胀（性价比最高）
-2. **超长对话归档/fork** — 限制单 session 历史累积
-3. **监控用 footprint 不用 RSS** — 避免被虚高数字误导
+1. **SQLite mmap patch**（PR #22428）— 加 `PRAGMA mmap_size = 0`，预计每进程减 134-260 MB
+2. **compaction** — 对长 session 主动 compact，减少后续 turn 的历史加载
+3. **DB 瘦身** — 归档/清理老 session，VACUUM 压缩
+4. **监控用 footprint 不用 RSS** — 避免被虚高数字误导
+
+## 上游已知问题
+
+| Issue | 说明 |
+|-------|------|
+| #20695 | Memory Megathread，官方集中修 |
+| #22429 / PR #22428 | SQLite mmap（OPEN 未合并） |
+| #18136 | prompt loop 每步全量加载历史 |
+| #22198 | SSE CLOSE_WAIT 泄露 |
 
 ## 上游问题（我们改不了）
 
 - 单进程 324 MB runtime floor
 - WebKit/Bun/JS heap 保留策略不积极释放
+- prompt loop 全量加载历史（#18136）
 
 ## 证据
 
-- 原始采样数据：`/tmp/opencode-mem-attrib-20260420/`
-- 归因报告：`/tmp/opencode-memory-attribution-report.md`
+- 原始采样数据：`.opencode/plans/20260420-memory-footprint-diagnosis/raw-samples/`
+- 归因报告：`.opencode/plans/20260420-memory-footprint-diagnosis/report.md`
