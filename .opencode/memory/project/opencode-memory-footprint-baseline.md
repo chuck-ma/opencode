@@ -50,9 +50,11 @@ description: OpenCode 单进程及多进程内存占用归因基线数据。当�
 
 ## 可控优化方向
 
-1. **SQLite mmap patch**（PR #22428）— 加 `PRAGMA mmap_size = 0`，预计每进程减 134-260 MB
-2. **compaction** — 对长 session 主动 compact，减少后续 turn 的历史加载
-3. **DB 瘦身** — 归档/清理老 session，VACUUM 压缩
+1. **SQLite mmap patch** ✅ 已验证（分支 `chuck/mmap-size-zero-experiment`）
+   - `PRAGMA mmap_size = 0`，IOAccelerator dirty 从 122MB 降到 0，单进程 footprint 减 350MB
+   - 上游 PR #22428 未合并，我们 fork 可先用
+2. **compaction** — 对长 session 主动 compact，减少后续 turn 的历史加载（待验证）
+3. **DB 瘦身** — 主 DB 8.5GB，归档/清理老 session，VACUUM 压缩（待执行）
 4. **监控用 footprint 不用 RSS** — 避免被虚高数字误导
 
 ## 上游已知问题
